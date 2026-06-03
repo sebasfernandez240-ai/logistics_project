@@ -39,43 +39,53 @@ def create_dispatch():
     client_data = request.get_json()
     
     provided_plate = client_data.get("plate_id")
+    # Make sure we read capacity as an integer number
     provided_capacity = client_data.get("max_capacity_kg")
     chosen_destination = client_data.get("destination", "").lower()
     
-    if not provided_plate or not provided_capacity or not chosen_destination:
+    # 1. NEW DATA FIELD: Read the incoming cargo weight from the client payload
+    cargo_weight = client_data.get("cargo_weight")
+    
+    # Validate that the client sent all necessary data fields
+    if not provided_plate or not provided_capacity or not chosen_destination or cargo_weight is None:
         return jsonify({"status": "ERROR", "message": "Missing required data fields"}), 400
 
-    new_truck = Truck(plate_id=provided_plate, max_capacity_kg=provided_capacity)
+    # Instantiate our Truck object from models.py
+    new_truck = Truck(plate_id=provided_plate, max_capacity_kg=int(provided_capacity))
     
+    # 2. Check if destination exists in our system
     if chosen_destination in ROUTES_DATABASE:
         distance = ROUTES_DATABASE[chosen_destination]
         time = distance / 80
         
+        # 3. CRITICAL BUSINESS RULE: Is the truck overloaded?
+        if int(cargo_weight) > new_truck.max_capacity_kg:
+            return jsonify({
+                "status": "REJECTED",
+                "message": f"CRITICAL: Truck {new_truck.plate_id} cannot clear dispatch. Cargo weight ({cargo_weight} kg) exceeds maximum truck capacity ({new_truck.max_capacity_kg} kg)!"
+            }), 422 # 422 is the perfect HTTP code for semantic business errors
+            
+        # If it passes validation, prepare the database record
         response_details = {
             "truck_id": new_truck.plate_id,
             "max_capacity_kg": new_truck.max_capacity_kg,
+            "cargo_weight_kg": int(cargo_weight),
             "destination": chosen_destination.capitalize(),
             "distance_km": distance,
             "estimated_time_hours": time
         }
         
-        # --- NEW & IMPROVED ARRAY PERSISTENCE LAYER ---
-        # 1. Try to load the existing list of dispatches from the file
+        # Save to our clean JSON database array
         try:
             with open(LOG_FILE_NAME, "r") as log_file:
                 dispatches_list = json.load(log_file)
         except (FileNotFoundError, json.JSONDecodeError):
-            # If the file doesn't exist yet or is empty, start with an empty list
             dispatches_list = []
             
-        # 2. Add our new record to the list
         dispatches_list.append(response_details)
         
-        # 3. Save the entire updated list back to the file with pretty formatting
         with open(LOG_FILE_NAME, "w") as log_file:
-            # indent=4 makes the file look beautifully spaced and readable
             json.dump(dispatches_list, log_file, indent=4)
-        # ----------------------------------------------
         
         return jsonify({
             "status": "SUCCESS",
@@ -83,8 +93,6 @@ def create_dispatch():
             "details": response_details
         }), 201
     else:
-        return jsonify({"status": "REJECTED", "message": "Destination not serviced."}), 422
-
-
+        return jsonify({"status": "REJECTED", "message": "Destination not serviced."}), 404
 if __name__ == "__main__":
     app.run(debug=True, port=5000)

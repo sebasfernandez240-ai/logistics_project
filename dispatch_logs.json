@@ -19,5 +19,13 @@
         "destination": "Brussels",
         "distance_km": 320,
         "estimated_time_hours": 4.0
+    },
+    {
+        "truck_id": "OVERLOAD-99",
+        "max_capacity_kg": 5000,
+        "cargo_weight_kg": 4900,
+        "destination": "Madrid",
+        "distance_km": 1700,
+        "estimated_time_hours": 21.25
     }
 ]
