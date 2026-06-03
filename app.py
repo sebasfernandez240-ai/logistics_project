@@ -1,11 +1,9 @@
-import json  # 1. Don't forget to import json at the top!
 from flask import Flask, jsonify, request
 from models import Truck
+from database import get_db_connection
+import psycopg2
 
 app = Flask(__name__)
-
-# Config constant for our database file
-LOG_FILE_NAME = "dispatch_logs.json"
 
 ROUTES_DATABASE = {
     "paris": 450,
@@ -14,85 +12,89 @@ ROUTES_DATABASE = {
     "brussels": 320
 }
 
-@app.route('/route/<city>', methods=['GET'])
-def get_logistics_route(city):
-    city_lower = city.lower()
-    if city_lower in ROUTES_DATABASE:
-        distance = ROUTES_DATABASE[city_lower]
-        speed = 80
-        time = distance / speed
-        mock_truck = Truck(plate_id="API-TRUCK", max_capacity_kg=4000)
-        
-        return jsonify({
-            "status": "APPROVED",
-            "truck_plate": mock_truck.plate_id,
-            "destination": city.capitalize(),
-            "distance_km": distance,
-            "travel_time_hours": time
-        }), 200
-    else:
-        return jsonify({"status": "DENIED", "message": f"No routing data available for {city}"}), 404
+# --- AUTOMATIC TABLE INITIALIZATION ---
+def init_db():
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    # Create the dispatches table if it doesn't exist yet
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS dispatches (
+            id SERIAL PRIMARY KEY,
+            truck_plate VARCHAR(50) NOT NULL,
+            destination VARCHAR(100) NOT NULL,
+            cargo_weight_kg INTEGER NOT NULL,
+            distance_km INTEGER NOT NULL,
+            travel_time_hours NUMERIC(5,2) NOT NULL
+        );
+    """)
+    conn.commit()
+    cursor.close()
+    conn.close()
 
+init_db() # Run table creation when server starts
+# --------------------------------------
 
 @app.route('/dispatch', methods=['POST'])
 def create_dispatch():
     client_data = request.get_json()
     
     provided_plate = client_data.get("plate_id")
-    # Make sure we read capacity as an integer number
     provided_capacity = client_data.get("max_capacity_kg")
     chosen_destination = client_data.get("destination", "").lower()
-    
-    # 1. NEW DATA FIELD: Read the incoming cargo weight from the client payload
     cargo_weight = client_data.get("cargo_weight")
     
-    # Validate that the client sent all necessary data fields
-    if not provided_plate or not provided_capacity or not chosen_destination or cargo_weight is None:
+    if not provided_plate or provided_capacity is None or not chosen_destination or cargo_weight is None:
         return jsonify({"status": "ERROR", "message": "Missing required data fields"}), 400
 
-    # Instantiate our Truck object from models.py
     new_truck = Truck(plate_id=provided_plate, max_capacity_kg=int(provided_capacity))
     
-    # 2. Check if destination exists in our system
     if chosen_destination in ROUTES_DATABASE:
         distance = ROUTES_DATABASE[chosen_destination]
         time = distance / 80
         
-        # 3. CRITICAL BUSINESS RULE: Is the truck overloaded?
         if int(cargo_weight) > new_truck.max_capacity_kg:
             return jsonify({
                 "status": "REJECTED",
-                "message": f"CRITICAL: Truck {new_truck.plate_id} cannot clear dispatch. Cargo weight ({cargo_weight} kg) exceeds maximum truck capacity ({new_truck.max_capacity_kg} kg)!"
-            }), 422 # 422 is the perfect HTTP code for semantic business errors
+                "message": f"CRITICAL: Overloaded!"
+            }), 422
             
-        # If it passes validation, prepare the database record
-        response_details = {
-            "truck_id": new_truck.plate_id,
-            "max_capacity_kg": new_truck.max_capacity_kg,
-            "cargo_weight_kg": int(cargo_weight),
-            "destination": chosen_destination.capitalize(),
-            "distance_km": distance,
-            "estimated_time_hours": time
-        }
-        
-        # Save to our clean JSON database array
+        # --- NEW POSTGRESQL INSERTION LAYER ---
         try:
-            with open(LOG_FILE_NAME, "r") as log_file:
-                dispatches_list = json.load(log_file)
-        except (FileNotFoundError, json.JSONDecodeError):
-            dispatches_list = []
+            conn = get_db_connection()
+            cursor = conn.cursor()
             
-        dispatches_list.append(response_details)
-        
-        with open(LOG_FILE_NAME, "w") as log_file:
-            json.dump(dispatches_list, log_file, indent=4)
+            # Use safe SQL parameters (%s) to prevent SQL Injection hacking vulnerabilities!
+            insert_query = """
+                INSERT INTO dispatches (truck_plate, destination, cargo_weight_kg, distance_km, travel_time_hours)
+                VALUES (%s, %s, %s, %s, %s);
+            """
+            cursor.execute(insert_query, (
+                new_truck.plate_id, 
+                chosen_destination.capitalize(), 
+                int(cargo_weight), 
+                distance, 
+                time
+            ))
+            
+            # Commit the transaction permanently to the database file structure
+            conn.commit()
+            cursor.close()
+            conn.close()
+            
+        except Exception as e:
+            return jsonify({"status": "DATABASE_ERROR", "message": str(e)}), 500
+        # --------------------------------------
         
         return jsonify({
             "status": "SUCCESS",
-            "message": f"Custom dispatch confirmed for Truck {new_truck.plate_id} and logged cleanly!",
-            "details": response_details
+            "message": f"Dispatch confirmed for Truck {new_truck.plate_id} and saved permanently to PostgreSQL!",
+            "details": {
+                "destination": chosen_destination.capitalize(),
+                "travel_time_hours": time
+            }
         }), 201
     else:
         return jsonify({"status": "REJECTED", "message": "Destination not serviced."}), 404
+
 if __name__ == "__main__":
     app.run(debug=True, port=5000)
