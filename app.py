@@ -2,14 +2,20 @@ from flask import Flask, jsonify, request
 from models import Truck
 from database import get_db_connection
 import psycopg2
+from utils import calculate_haversine_distance
 
 app = Flask(__name__)
 
+HUB_LAT = 48.8566
+HUB_LON = 2.3522
+
+# Updated database storing geographic coordinate locations instead of fixed distances
 ROUTES_DATABASE = {
-    "paris": 450,
-    "berlin": 1100,
-    "madrid": 1700,
-    "brussels": 320
+    "paris": {"lat": 48.8566, "lon": 2.3522},
+    "berlin": {"lat": 52.5200, "lon": 13.4050},
+    "madrid": {"lat": 40.4168, "lon": -3.7038},
+    "brussels": {"lat": 50.8503, "lon": 4.3517},
+    "rome": {"lat": 41.9028, "lon": 12.4964} # We added a new city easily!
 }
 
 # --- AUTOMATIC TABLE INITIALIZATION ---
@@ -49,8 +55,16 @@ def create_dispatch():
     new_truck = Truck(plate_id=provided_plate, max_capacity_kg=int(provided_capacity))
     
     if chosen_destination in ROUTES_DATABASE:
-        distance = ROUTES_DATABASE[chosen_destination]
-        time = distance / 80
+       # Grab target city coordinates
+        target_coords = ROUTES_DATABASE[chosen_destination]
+        
+        # DYNAMICALLY COMPUTE DISTANCE FROM OUR HUB IN PARIS!
+        distance = calculate_haversine_distance(
+            HUB_LAT, HUB_LON, 
+            target_coords["lat"], target_coords["lon"]
+        )
+        
+        time = round(distance / 80, 2)
         
         if int(cargo_weight) > new_truck.max_capacity_kg:
             return jsonify({
