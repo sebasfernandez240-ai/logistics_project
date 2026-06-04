@@ -95,6 +95,40 @@ def create_dispatch():
         }), 201
     else:
         return jsonify({"status": "REJECTED", "message": "Destination not serviced."}), 404
+    
+
+# --- NEW ENDPOINT: FETCH ALL DISPATCHES FROM POSTGRESQL ---
+@app.route('/dispatches', methods=['GET'])
+def get_all_dispatches():
+    try:
+        conn = get_db_connection()
+        # By using conn.cursor(), psycopg2 reads data as raw tuples (lists).
+        # We can extract the column names to send back clean dictionaries.
+        cursor = conn.cursor()
+        
+        cursor.execute("SELECT id, truck_plate, destination, cargo_weight_kg, distance_km, travel_time_hours FROM dispatches;")
+        rows = cursor.fetchall()
+        
+        # Format the database rows into a clean list of JSON-friendly dictionaries
+        history = []
+        for row in rows:
+            history.append({
+                "id": row[0],
+                "truck_plate": row[1],
+                "destination": row[2],
+                "cargo_weight_kg": row[3],
+                "distance_km": row[4],
+                "travel_time_hours": float(row[5]) # Convert Decimal data to standard float
+            })
+            
+        cursor.close()
+        conn.close()
+        
+        # Return the complete database list to the client!
+        return jsonify(history), 200
+        
+    except Exception as e:
+        return jsonify({"status": "DATABASE_ERROR", "message": str(e)}), 500
 
 if __name__ == "__main__":
     app.run(debug=True, port=5000)
