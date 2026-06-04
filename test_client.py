@@ -6,10 +6,10 @@ API_URL = "http://127.0.0.1:5000/dispatch"
 
 # The structured data packet including our new business validation fields
 payload = {
-    "plate_id": "OVERLOAD-99",
+    "plate_id": "OVERLOAD-100",
     "max_capacity_kg": 5000,
-    "cargo_weight": 4500,
-    "destination": "Berlin"
+    "cargo_weight": 4800,
+    "destination": "Paris"
 }
 
 print("Sending dispatch data to the API server...")

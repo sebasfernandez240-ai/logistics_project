@@ -1,7 +1,8 @@
+import threading # 1. Import threading module utility at the top
+import time      # To help simulate a heavy network database delay
 from flask import Flask, jsonify, request
 from models import Truck
 from database import get_db_connection
-import psycopg2
 from utils import calculate_haversine_distance
 
 app = Flask(__name__)
@@ -17,6 +18,26 @@ ROUTES_DATABASE = {
     "brussels": {"lat": 50.8503, "lon": 4.3517},
     "rome": {"lat": 41.9028, "lon": 12.4964} # We added a new city easily!
 }
+
+def async_database_logger(truck_id, destination, cargo_weight, distance, travel_time, lat, lon):
+    print(f"⚙️ [Background Thread Started] Logging trip for {truck_id} to database...")
+    # Simulate an intense database load delay or network latency lag
+    time.sleep(3) 
+    
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        insert_query = """
+            INSERT INTO dispatches (truck_plate, destination, cargo_weight_kg, distance_km, travel_time_hours, dest_lat, dest_lon)
+            VALUES (%s, %s, %s, %s, %s, %s, %s);
+        """
+        cursor.execute(insert_query, (truck_id, destination, cargo_weight, distance, travel_time, lat, lon))
+        conn.commit()
+        cursor.close()
+        conn.close()
+        print(f"💾 [Background Thread Success] Trip entry for {truck_id} committed securely to PostgreSQL!")
+    except Exception as e:
+        print(f"❌ [Background Thread Error] Failed to write log: {e}")
 
 # --- AUTOMATIC TABLE INITIALIZATION ---
 def init_db():
@@ -55,59 +76,37 @@ def create_dispatch():
     new_truck = Truck(plate_id=provided_plate, max_capacity_kg=int(provided_capacity))
     
     if chosen_destination in ROUTES_DATABASE:
-       # Grab target city coordinates
         target_coords = ROUTES_DATABASE[chosen_destination]
-        
-        # DYNAMICALLY COMPUTE DISTANCE FROM OUR HUB IN PARIS!
-        distance = calculate_haversine_distance(
-            HUB_LAT, HUB_LON, 
-            target_coords["lat"], target_coords["lon"]
-        )
-        
-        time = round(distance / 80, 2)
+        distance = calculate_haversine_distance(48.8566, 2.3522, target_coords["lat"], target_coords["lon"])
+        travel_time = round(distance / 80, 2)
         
         if int(cargo_weight) > new_truck.max_capacity_kg:
-            return jsonify({
-                "status": "REJECTED",
-                "message": f"CRITICAL: Overloaded!"
-            }), 422
+            return jsonify({"status": "REJECTED", "message": "CRITICAL: Overloaded!"}), 422
             
-        # --- NEW POSTGRESQL INSERTION LAYER ---
-        try:
-            conn = get_db_connection()
-            cursor = conn.cursor()
-            
-            insert_query = """
-                INSERT INTO dispatches (truck_plate, destination, cargo_weight_kg, distance_km, travel_time_hours, dest_lat, dest_lon)
-                VALUES (%s, %s, %s, %s, %s, %s, %s);
-            """
-            cursor.execute(insert_query, (
+        # 3. --- ASYNCHRONOUS THREAD HANDOFF ---
+        # Instead of waiting for the database script to finish, we boot up a worker thread!
+        worker_thread = threading.Thread(
+            target=async_database_logger,
+            args=(
                 new_truck.plate_id, 
                 chosen_destination.capitalize(), 
                 int(cargo_weight), 
-                distance, # Storing our calculated distance!
-                time,
-                target_coords["lat"], # New coordinate tracking
+                distance, 
+                travel_time, 
+                target_coords["lat"], 
                 target_coords["lon"]
-            ))
-            
-            # Commit the transaction permanently to the database file structure
-            conn.commit()
-            cursor.close()
-            conn.close()
-            
-        except Exception as e:
-            return jsonify({"status": "DATABASE_ERROR", "message": str(e)}), 500
+            )
+        )
+        worker_thread.start() # Runs the worker function instantly in the background!
         # --------------------------------------
         
+        # Notice we return an immediate success message BEFORE the background thread finishes its sleep!
         return jsonify({
-            "status": "SUCCESS",
-            "message": f"Dispatch confirmed for Truck {new_truck.plate_id} and saved permanently to PostgreSQL!",
-            "details": {
-                "destination": chosen_destination.capitalize(),
-                "travel_time_hours": time
-            }
-        }), 201
+            "status": "ACCEPTED",
+            "message": f"Dispatch request for Truck {new_truck.plate_id} accepted for processing in background thread loop.",
+            "estimated_travel_time_hours": travel_time
+        }), 202 # HTTP status code 202 means Accepted (Processing Pending)
+        
     else:
         return jsonify({"status": "REJECTED", "message": "Destination not serviced."}), 404
     
