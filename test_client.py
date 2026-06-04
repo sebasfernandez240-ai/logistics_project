@@ -9,7 +9,7 @@ payload = {
     "plate_id": "OVERLOAD-100",
     "max_capacity_kg": 5000,
     "cargo_weight": 4800,
-    "destination": "Paris"
+    "destination": "Berlin"
 }
 
 print("Sending dispatch data to the API server...")

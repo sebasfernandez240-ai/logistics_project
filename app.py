@@ -77,8 +77,9 @@ def create_dispatch():
     
     if chosen_destination in ROUTES_DATABASE:
         target_coords = ROUTES_DATABASE[chosen_destination]
-        distance = calculate_haversine_distance(48.8566, 2.3522, target_coords["lat"], target_coords["lon"])
-        travel_time = round(distance / 80, 2)
+        distance = float(calculate_haversine_distance(48.8566, 2.3522, target_coords["lat"], target_coords["lon"]))
+        raw_time = float(distance / 80.0)
+        travel_time = round(float(raw_time), 2)
         
         if int(cargo_weight) > new_truck.max_capacity_kg:
             return jsonify({"status": "REJECTED", "message": "CRITICAL: Overloaded!"}), 422
