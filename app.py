@@ -97,38 +97,47 @@ def create_dispatch():
         return jsonify({"status": "REJECTED", "message": "Destination not serviced."}), 404
     
 
-# --- NEW ENDPOINT: FETCH ALL DISPATCHES FROM POSTGRESQL ---
 @app.route('/dispatches', methods=['GET'])
 def get_all_dispatches():
     try:
         conn = get_db_connection()
-        # By using conn.cursor(), psycopg2 reads data as raw tuples (lists).
-        # We can extract the column names to send back clean dictionaries.
         cursor = conn.cursor()
         
-        cursor.execute("SELECT id, truck_plate, destination, cargo_weight_kg, distance_km, travel_time_hours FROM dispatches;")
+        # We perform an INNER JOIN to match dispatches with their corresponding truck registry assets
+        # We match them by linking the truck_plate text columns for this milestone
+        query = """
+            SELECT 
+                d.id, 
+                d.truck_plate, 
+                t.max_capacity_kg, 
+                d.destination, 
+                d.cargo_weight_kg, 
+                d.travel_time_hours 
+            FROM dispatches d
+            INNER JOIN trucks t ON d.truck_plate = t.plate_id;
+        """
+        cursor.execute(query)
         rows = cursor.fetchall()
         
-        # Format the database rows into a clean list of JSON-friendly dictionaries
         history = []
         for row in rows:
             history.append({
-                "id": row[0],
+                "dispatch_id": row[0],
                 "truck_plate": row[1],
-                "destination": row[2],
-                "cargo_weight_kg": row[3],
-                "distance_km": row[4],
-                "travel_time_hours": float(row[5]) # Convert Decimal data to standard float
+                "truck_max_capacity_kg": row[2], # Pulled directly from the trucks table!
+                "destination": row[3],
+                "cargo_weight_kg": row[4],
+                "travel_time_hours": float(row[5])
             })
             
         cursor.close()
         conn.close()
         
-        # Return the complete database list to the client!
         return jsonify(history), 200
         
     except Exception as e:
         return jsonify({"status": "DATABASE_ERROR", "message": str(e)}), 500
+
 
 if __name__ == "__main__":
     app.run(debug=True, port=5000)
