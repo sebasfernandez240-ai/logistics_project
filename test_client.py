@@ -8,8 +8,8 @@ API_URL = "http://127.0.0.1:5000/dispatch"
 payload = {
     "plate_id": "OVERLOAD-99",
     "max_capacity_kg": 5000,
-    "cargo_weight": 2300,
-    "destination": "Rome"
+    "cargo_weight": 4500,
+    "destination": "Berlin"
 }
 
 print("Sending dispatch data to the API server...")

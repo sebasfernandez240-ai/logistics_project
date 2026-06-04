@@ -77,17 +77,18 @@ def create_dispatch():
             conn = get_db_connection()
             cursor = conn.cursor()
             
-            # Use safe SQL parameters (%s) to prevent SQL Injection hacking vulnerabilities!
             insert_query = """
-                INSERT INTO dispatches (truck_plate, destination, cargo_weight_kg, distance_km, travel_time_hours)
-                VALUES (%s, %s, %s, %s, %s);
+                INSERT INTO dispatches (truck_plate, destination, cargo_weight_kg, distance_km, travel_time_hours, dest_lat, dest_lon)
+                VALUES (%s, %s, %s, %s, %s, %s, %s);
             """
             cursor.execute(insert_query, (
                 new_truck.plate_id, 
                 chosen_destination.capitalize(), 
                 int(cargo_weight), 
-                distance, 
-                time
+                distance, # Storing our calculated distance!
+                time,
+                target_coords["lat"], # New coordinate tracking
+                target_coords["lon"]
             ))
             
             # Commit the transaction permanently to the database file structure
@@ -117,8 +118,6 @@ def get_all_dispatches():
         conn = get_db_connection()
         cursor = conn.cursor()
         
-        # We perform an INNER JOIN to match dispatches with their corresponding truck registry assets
-        # We match them by linking the truck_plate text columns for this milestone
         query = """
             SELECT 
                 d.id, 
@@ -126,7 +125,10 @@ def get_all_dispatches():
                 t.max_capacity_kg, 
                 d.destination, 
                 d.cargo_weight_kg, 
-                d.travel_time_hours 
+                d.distance_km,
+                d.travel_time_hours,
+                d.dest_lat,
+                d.dest_lon
             FROM dispatches d
             INNER JOIN trucks t ON d.truck_plate = t.plate_id;
         """
@@ -138,15 +140,19 @@ def get_all_dispatches():
             history.append({
                 "dispatch_id": row[0],
                 "truck_plate": row[1],
-                "truck_max_capacity_kg": row[2], # Pulled directly from the trucks table!
+                "truck_max_capacity_kg": row[2],
                 "destination": row[3],
                 "cargo_weight_kg": row[4],
-                "travel_time_hours": float(row[5])
+                "distance_km": float(row[5]) if row[5] else 0.0,
+                "travel_time_hours": float(row[6]),
+                "coordinates": {
+                    "latitude": float(row[7]) if row[7] else None,
+                    "longitude": float(row[8]) if row[8] else None
+                }
             })
             
         cursor.close()
         conn.close()
-        
         return jsonify(history), 200
         
     except Exception as e:
