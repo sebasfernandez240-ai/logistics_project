@@ -6,6 +6,8 @@ from database import get_db_connection
 from utils import calculate_haversine_distance
 
 app = Flask(__name__)
+# System Security Configurations
+ADMIN_SECRET_TOKEN = "7f9d3c8e4a21b6f5d0e9c7a2b1f4d8e6c3a9f5b7d2e1c8a4f6b0d9e3c7a1f5b2"
 
 HUB_LAT = 48.8566
 HUB_LON = 2.3522
@@ -63,6 +65,16 @@ init_db() # Run table creation when server starts
 
 @app.route('/dispatch', methods=['POST'])
 def create_dispatch():
+    # --- SECURITY GATEKEEPER LAYER ---
+    # Read the Authorization header sent by the client
+    client_token = request.headers.get("Authorization")
+    
+    if not client_token or client_token != ADMIN_SECRET_TOKEN:
+        return jsonify({
+            "status": "UNAUTHORIZED",
+            "message": "CRITICAL security exception: Missing or invalid administrative credentials token."
+        }), 401 
+    # ----------------------------------
     client_data = request.get_json()
     
     provided_plate = client_data.get("plate_id")
