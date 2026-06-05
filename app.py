@@ -26,7 +26,7 @@ ROUTES_DATABASE = {
 def enforce_global_security():
     # Allow clients to read history via GET without a token, 
     # but strictly lock down POST mutating actions!
-    if request.method in ["POST", "PUT"]:
+    if request.method in ["POST", "PUT", "DELETE"]:
         client_token = request.headers.get("Authorization")
         
         if not client_token or client_token != ADMIN_SECRET_TOKEN:
@@ -39,7 +39,7 @@ def enforce_global_security():
 def async_database_logger(truck_id, destination, cargo_weight, distance, travel_time, lat, lon):
     print(f"⚙️ [Background Thread Started] Logging trip for {truck_id} to database...")
     # Simulate an intense database load delay or network latency lag
-    time.sleep(3) 
+    #time.sleep(3) 
     
     try:
         conn = get_db_connection()
@@ -236,6 +236,37 @@ def update_dispatch_weight(dispatch_id):
         
     except Exception as e:
         return jsonify({"status": "DATABASE_ERROR", "message": str(e)}), 500
-    
+
+# --- NEW ENDPOINT: PURGE A RECORD (HTTP DELETE) ---
+@app.route('/dispatch/<int:dispatch_id>', methods=['DELETE'])
+def delete_dispatch_record(dispatch_id):
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        
+        # 1. Verify existence before attempting deletion execution
+        cursor.execute("SELECT id FROM dispatches WHERE id = %s;", (dispatch_id,))
+        if cursor.fetchone() is None:
+            cursor.close()
+            conn.close()
+            return jsonify({"status": "NOT_FOUND", "message": f"Dispatch record ID {dispatch_id} does not exist inside active registry tables."}), 404
+            
+        # 2. Execute target row purge command
+        cursor.execute("DELETE FROM dispatches WHERE id = %s;", (dispatch_id,))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            "status": "DELETED",
+            "message": f"Dispatch record ID {dispatch_id} has been permanently removed from PostgreSQL enterprise storage layers."
+        }), 200
+        
+    except Exception as e:
+        return jsonify({"status": "DATABASE_ERROR", "message": str(e)}), 500
+
+
+
 if __name__ == "__main__":
     app.run(debug=True, port=5000)
