@@ -189,14 +189,35 @@ def update_dispatch_weight(dispatch_id):
         conn = get_db_connection()
         cursor = conn.cursor()
         
-        # 1. First, check if the dispatch record actually exists in the database
-        cursor.execute("SELECT id FROM dispatches WHERE id = %s;", (dispatch_id,))
-        if cursor.fetchone() is None:
+        # 1. Fetch the truck plate and its registered max capacity using an INNER JOIN
+        query_check = """
+            SELECT d.id, t.max_capacity_kg, d.truck_plate 
+            FROM dispatches d
+            INNER JOIN trucks t ON d.truck_plate = t.plate_id
+            WHERE d.id = %s;
+        """
+        cursor.execute(query_check, (dispatch_id,))
+        record = cursor.fetchone()
+        
+        if record is None:
             cursor.close()
             conn.close()
             return jsonify({"status": "NOT_FOUND", "message": f"Dispatch ID {dispatch_id} does not exist."}), 404
             
-        # 2. Execute the raw SQL update statement
+        # Extract configurations from our relational query match
+        max_capacity = record[1]
+        truck_plate = record[2]
+        
+        # 2. ENFORCE DATA INTEGRITY CONSTRAINT CHECKS!
+        if int(new_weight) > max_capacity:
+            cursor.close()
+            conn.close()
+            return jsonify({
+                "status": "REJECTED",
+                "message": f"CRITICAL modification rejection: New cargo weight ({new_weight} kg) exceeds maximum payload safety constraints for Truck {truck_plate} ({max_capacity} kg)!"
+            }), 422 # 422 Unprocessable Entity
+            
+        # 3. If constraints pass perfectly, proceed with the modification update
         update_query = """
             UPDATE dispatches 
             SET cargo_weight_kg = %s 
