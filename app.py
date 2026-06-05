@@ -21,6 +21,21 @@ ROUTES_DATABASE = {
     "rome": {"lat": 41.9028, "lon": 12.4964} # We added a new city easily!
 }
 
+# --- GLOBAL SECURITY MIDDLEWARE GATEKEEPER ---
+@app.before_request
+def enforce_global_security():
+    # Allow clients to read history via GET without a token, 
+    # but strictly lock down POST mutating actions!
+    if request.method in ["POST", "PUT"]:
+        client_token = request.headers.get("Authorization")
+        
+        if not client_token or client_token != ADMIN_SECRET_TOKEN:
+            return jsonify({
+                "status": "UNAUTHORIZED",
+                "message": "CRITICAL security exception: Missing or invalid administrative credentials token."
+            }), 401
+# ----------------------------------------------
+
 def async_database_logger(truck_id, destination, cargo_weight, distance, travel_time, lat, lon):
     print(f"⚙️ [Background Thread Started] Logging trip for {truck_id} to database...")
     # Simulate an intense database load delay or network latency lag
@@ -65,16 +80,7 @@ init_db() # Run table creation when server starts
 
 @app.route('/dispatch', methods=['POST'])
 def create_dispatch():
-    # --- SECURITY GATEKEEPER LAYER ---
-    # Read the Authorization header sent by the client
-    client_token = request.headers.get("Authorization")
     
-    if not client_token or client_token != ADMIN_SECRET_TOKEN:
-        return jsonify({
-            "status": "UNAUTHORIZED",
-            "message": "CRITICAL security exception: Missing or invalid administrative credentials token."
-        }), 401 
-    # ----------------------------------
     client_data = request.get_json()
     
     provided_plate = client_data.get("plate_id")
@@ -84,7 +90,7 @@ def create_dispatch():
     
     if not provided_plate or provided_capacity is None or not chosen_destination or cargo_weight is None:
         return jsonify({"status": "ERROR", "message": "Missing required data fields"}), 400
-
+    
     new_truck = Truck(plate_id=provided_plate, max_capacity_kg=int(provided_capacity))
     
     if chosen_destination in ROUTES_DATABASE:
@@ -170,6 +176,45 @@ def get_all_dispatches():
     except Exception as e:
         return jsonify({"status": "DATABASE_ERROR", "message": str(e)}), 500
 
-
+# --- NEW ENDPOINT: UPDATE CARGO WEIGHT OF A DISPATCH ---
+@app.route('/dispatch/<int:dispatch_id>', methods=['PUT'])
+def update_dispatch_weight(dispatch_id):
+    client_data = request.get_json()
+    new_weight = client_data.get("cargo_weight")
+    
+    if new_weight is None:
+        return jsonify({"status": "ERROR", "message": "Missing required 'cargo_weight' field"}), 400
+        
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        
+        # 1. First, check if the dispatch record actually exists in the database
+        cursor.execute("SELECT id FROM dispatches WHERE id = %s;", (dispatch_id,))
+        if cursor.fetchone() is None:
+            cursor.close()
+            conn.close()
+            return jsonify({"status": "NOT_FOUND", "message": f"Dispatch ID {dispatch_id} does not exist."}), 404
+            
+        # 2. Execute the raw SQL update statement
+        update_query = """
+            UPDATE dispatches 
+            SET cargo_weight_kg = %s 
+            WHERE id = %s;
+        """
+        cursor.execute(update_query, (int(new_weight), dispatch_id))
+        
+        conn.commit()
+        cursor.close()
+        conn.close()
+        
+        return jsonify({
+            "status": "UPDATED",
+            "message": f"Dispatch record ID {dispatch_id} successfully updated with new cargo weight of {new_weight} kg."
+        }), 200
+        
+    except Exception as e:
+        return jsonify({"status": "DATABASE_ERROR", "message": str(e)}), 500
+    
 if __name__ == "__main__":
     app.run(debug=True, port=5000)
